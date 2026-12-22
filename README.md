@@ -23,4 +23,13 @@ cd relay && npm ci && HOSTS=127.0.0.1 node server.mjs
 - `vm/desktop.state.gz` 是已开机的快照。网址加 `?cold` 会从 `vm/linux.iso` 完整开机，约一两分钟。
 - 重做快照时要保持 `index.html` 里的网卡地址不变。
 
-`vm/` 里的第三方文件沿用各自的许可证：v86（BSD-2-Clause）、SeaBIOS（LGPLv3）、TinyCore Linux（GPLv2 等）。
+## 许可证
+
+本项目自己的代码（`vm/` 以外的文件）采用 [MIT](LICENSE)。`vm/` 里是未经修改的第三方文件，沿用各自的许可证：
+
+| 文件 | 来源 | 许可证 |
+| --- | --- | --- |
+| `libv86.js`、`v86.wasm` | [v86](https://github.com/copy/v86) 0.5.494 | BSD-2-Clause |
+| `seabios.bin`、`vgabios.bin` | [v86 仓库的 bios 目录](https://github.com/copy/v86/tree/master/bios) | LGPL |
+| `linux.iso` | [TinyCore Linux 15.0](https://distro.ibiblio.org/tinycorelinux/15.x/x86/release/)，[源码](https://distro.ibiblio.org/tinycorelinux/15.x/x86/release/src/) | GPLv2 等 |
+| `desktop.state.gz` | 上述 ISO 开机后的内存快照 | 同上 |

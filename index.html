@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>浏览器里的 Linux 桌面</title>
+<meta name="viewport" content="width=device-width">
+<style>
+body{margin:0;background:#15181d;color:#dde2ea;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;min-height:100vh}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;width:100%;box-sizing:border-box;background:#1e232b}
+h1{font-size:15px;margin:0 12px 0 0}button{background:#303846;color:inherit;border:0;border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{background:#3f4a5c}button:disabled{opacity:.45;cursor:default}#st{margin-left:auto;color:#9fb0c6}
+#screen{margin:16px;background:#000;line-height:14px;font:14px monospace;white-space:pre;cursor:none}#screen canvas{display:none}
+p{color:#8593a6;margin:0 12px 16px}
+</style>
+<header><h1>Linux 桌面</h1>
+<button id="run" disabled>暂停</button><button id="save" disabled>保存快照</button><button id="load" disabled>恢复快照</button>
+<button id="reset" disabled>重启</button><button id="mouse">锁定鼠标</button><button id="full">全屏</button><span id="st">正在加载…</span></header>
+<div id="screen"><div></div><canvas></canvas></div>
+<p>点“锁定鼠标”后操作最准，按 Esc 释放。快照只存在本浏览器里；不保存的话，刷新页面即重置。<span id="nonet" hidden>此公开版的虚拟机不能上网。</span></p>
+<script src="vm/libv86.js"></script>
+<script type="module">
+const NET=true,STATE=["vm/desktop.state.gz"]; // build.mjs 生成公开版时改写这一行
+const $=id=>document.getElementById(id),st=t=>$("st").textContent=t;
+// 默认从预制的“已开机”快照启动；网址加 ?cold 则完整开机
+let initial_state;
+if(!location.search.includes("cold"))try{
+ st("正在加载桌面快照（约 61 MB）…");
+ const parts=STATE.map(u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+" "+r.status);return r.arrayBuffer()}));
+ parts.forEach(p=>p.catch(()=>{}));let i=0;
+ const gz=new ReadableStream({async pull(c){i<parts.length?c.enqueue(new Uint8Array(await parts[i++])):c.close()}});
+ initial_state={buffer:await new Response(gz.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()};
+}catch(e){console.error("快照不可用，改为完整开机",e);initial_state=undefined}
+// 虚拟机的 DNS 查询改发到本服务器
+const _fetch=window.fetch.bind(window);window.fetch=(u,o)=>_fetch(u==="https://vm-dns/dns-query"?"/dns-query":u,o);
+const vm=window.vm=new V86({wasm_path:"vm/v86.wasm",memory_size:256<<20,vga_memory_size:16<<20,
+ screen_container:$("screen"),bios:{url:"vm/seabios.bin"},vga_bios:{url:"vm/vgabios.bin"},
+ cdrom:{url:"vm/linux.iso"},boot_order:0x123,acpi:true,preserve_mac_from_state_image:true,net_device:NET?{type:"ne2k",relay_url:`wisp://${location.host}/net/`,dns_method:"doh",doh_server:"vm-dns"}:{type:"ne2k",relay_url:"fetch"},initial_state,autostart:false});
+$("nonet").hidden=NET;
+// 固定网卡地址：必须与快照内系统记住的一致，否则收不到回包
+const MAC=[0x00,0x22,0x15,0x06,0x5a,0x25];
+const fixMac=()=>{const n=vm.v86.cpu.devices.net;n.mac=new Uint8Array(MAC);MAC.forEach((b,i)=>{n.memory[i*2]=n.memory[i*2+1]=b});vm.network_adapter.vm_mac=new Uint8Array(MAC)};
+vm.add_listener("emulator-loaded",()=>{fixMac();vm.run()});
+const db=()=>new Promise((y,n)=>{const r=indexedDB.open("linux-vm",1);r.onupgradeneeded=()=>r.result.createObjectStore("s");r.onsuccess=()=>y(r.result);r.onerror=()=>n(r.error)});
+const store=async(mode,f)=>{const d=await db();return new Promise((y,n)=>{const t=d.transaction("s",mode),r=f(t.objectStore("s"));t.oncomplete=()=>{d.close();y(r.result)};t.onerror=t.onabort=()=>{d.close();n(t.error)}})};
+vm.add_listener("download-progress",e=>{if(e.total)st(`加载 ${e.file_name.split("/").pop()} ${Math.round(e.loaded/e.total*100)}%`)});
+vm.add_listener("download-error",e=>st("加载失败："+e.file_name));
+vm.add_listener("emulator-started",()=>{st("运行中");$("run").textContent="暂停";for(const b of ["run","save","load","reset"])$(b).disabled=false});
+vm.add_listener("emulator-stopped",()=>{st("已暂停");$("run").textContent="继续"});
+// 跳过启动菜单的 60 秒倒计时
+setInterval(()=>{if(vm.is_running()&&/BIOS default device boot in/.test($("screen").firstElementChild.textContent))vm.keyboard_send_scancodes([0x1c,0x9c])},1000);
+$("run").onclick=()=>vm.is_running()?vm.stop():vm.run();
+$("reset").onclick=()=>vm.restart();
+$("full").onclick=()=>vm.screen_go_fullscreen();
+$("mouse").onclick=()=>vm.lock_mouse();
+$("save").onclick=async()=>{try{st("保存中…");const s=await vm.save_state();await store("readwrite",o=>o.put(s,"snap"));st("快照已保存")}catch(e){st("保存失败："+e.message)}};
+$("load").onclick=async()=>{try{const s=await store("readonly",o=>o.get("snap"));if(!s)return st("还没有快照");await vm.restore_state(s);fixMac();if(!vm.is_running())await vm.run();st("快照已恢复")}catch(e){st("恢复失败："+e.message)}};
+for(const b of document.querySelectorAll("button"))b.addEventListener("click",()=>b.blur());
+</script></html>

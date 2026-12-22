@@ -18,19 +18,22 @@ p{color:#8593a6;margin:0 12px 16px}
 const NET=true,STATE=["vm/desktop.state.gz"]; // build.mjs 生成公开版时改写这一行
 const $=id=>document.getElementById(id),st=t=>$("st").textContent=t;
 // 默认从预制的“已开机”快照启动；网址加 ?cold 则完整开机
+const ISO_SIZE=25165824; // 快照里已含整张光盘，从快照启动时不必再下载
 let initial_state;
 if(!location.search.includes("cold"))try{
- st("正在加载桌面快照（约 61 MB）…");
- const parts=STATE.map(u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+" "+r.status);return r.arrayBuffer()}));
- parts.forEach(p=>p.catch(()=>{}));let i=0;
- const gz=new ReadableStream({async pull(c){i<parts.length?c.enqueue(new Uint8Array(await parts[i++])):c.close()}});
- initial_state={buffer:await new Response(gz.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()};
+ let got=0,all=0;const show=()=>st(`正在加载桌面 ${(got/1e6).toFixed(0)} / ${(all/1e6).toFixed(0)} MB…`);
+ const parts=await Promise.all(STATE.map(async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+" "+r.status);all+=+r.headers.get("content-length")||0;return r}));
+ const bufs=await Promise.all(parts.map(async r=>{const c=[];for(const d=r.body.getReader();;){const{done,value}=await d.read();if(done)return c;c.push(value);got+=value.length;show()}}));
+ const q=bufs.flat();let i=0;
+ const raw=new ReadableStream({pull(c){i<q.length?c.enqueue(q[i++]):c.close()}});
+ // .gz 在这里解压；.zst 由 v86 自己解压
+ initial_state={buffer:await new Response(NET?raw.pipeThrough(new DecompressionStream("gzip")):raw).arrayBuffer()};
 }catch(e){console.error("快照不可用，改为完整开机",e);initial_state=undefined}
 // 虚拟机的 DNS 查询改发到本服务器
 const _fetch=window.fetch.bind(window);window.fetch=(u,o)=>_fetch(u==="https://vm-dns/dns-query"?"/dns-query":u,o);
 const vm=window.vm=new V86({wasm_path:"vm/v86.wasm",memory_size:256<<20,vga_memory_size:16<<20,
  screen_container:$("screen"),bios:{url:"vm/seabios.bin"},vga_bios:{url:"vm/vgabios.bin"},
- cdrom:{url:"vm/linux.iso"},boot_order:0x123,acpi:true,preserve_mac_from_state_image:true,net_device:NET?{type:"ne2k",relay_url:`wisp://${location.host}/net/`,dns_method:"doh",doh_server:"vm-dns"}:{type:"ne2k",relay_url:"fetch"},initial_state,autostart:false});
+ cdrom:initial_state?{buffer:new ArrayBuffer(ISO_SIZE)}:{url:"vm/linux.iso"},boot_order:0x123,acpi:true,preserve_mac_from_state_image:true,net_device:NET?{type:"ne2k",relay_url:`wisp://${location.host}/net/`,dns_method:"doh",doh_server:"vm-dns"}:{type:"ne2k",relay_url:"fetch"},initial_state,autostart:false});
 $("nonet").hidden=NET;
 // 固定网卡地址：必须与快照内系统记住的一致，否则收不到回包
 const MAC=[0x00,0x22,0x15,0x06,0x5a,0x25];

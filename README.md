@@ -7,7 +7,7 @@
 ## 部署公开版
 
 ```sh
-node build.mjs && npx wrangler deploy
+node build.mjs && npx wrangler deploy   # 需要系统里有 zstd
 ```
 
 ## 自用版（虚拟机能上网）
